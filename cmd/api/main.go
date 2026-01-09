@@ -20,6 +20,7 @@ func main() {
 	logger.InitLogger(cfg.Env)
 	logger.Log.Info("Starting server...", "env", cfg.Env)
 
+	// 1. Connect to DB
 	dbPool, err := pgxpool.New(context.Background(), cfg.Database.DSN)
 	if err != nil {
 		logger.Log.Error("Unable to connect to database", "error", err)
@@ -33,20 +34,32 @@ func main() {
 	}
 	logger.Log.Info("Connected to PostgreSQL")
 
-	// Create Queries instance
-	queries := database.New(dbPool)
+	migrationFile := "sql/schema/001_init_schema.sql"
+	sqlBytes, err := os.ReadFile(migrationFile)
+	if err != nil {
+		logger.Log.Warn("Migration file not found, skipping auto-migration", "file", migrationFile)
+	} else {
+		logger.Log.Info("Running auto-migration...")
+		_, err = dbPool.Exec(context.Background(), string(sqlBytes))
+		if err != nil {
+			logger.Log.Error("Failed to run migration", "error", err)
+			os.Exit(1)
+		}
+		logger.Log.Info("Migration completed successfully")
+	}
 
-	// Initialize Services
+	// 2. Setup Services
+	queries := database.New(dbPool)
 	svc := services.NewService(dbPool, cfg)
 
-	// Dependencies for Server (Router/Middleware)
+	// 3. Setup Dependencies for Router
 	deps := &services.ServiceDeps{
 		Queries: queries,
 	}
 
 	router := server.NewRouter(cfg, svc, deps)
-
 	srv := server.NewServer(cfg, router)
+	
 	logger.Log.Info("Server listening", "port", cfg.Port)
 
 	if err := srv.Start(); err != nil {
