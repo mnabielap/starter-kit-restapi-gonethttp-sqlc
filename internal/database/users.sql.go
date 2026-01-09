@@ -11,12 +11,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countUsers = `-- name: CountUsers :one
-SELECT count(*) FROM users
+const countUsersFiltered = `-- name: CountUsersFiltered :one
+SELECT COUNT(*) FROM users
+WHERE 
+    ($1::text = '' OR role = $1::text)
+    AND (
+        ($2::text = 'name' AND name ILIKE '%' || $3::text || '%')
+        OR
+        ($2::text = 'email' AND email ILIKE '%' || $3::text || '%')
+        OR
+        (($2::text = '' OR $2::text = 'all') AND (name ILIKE '%' || $3::text || '%' OR email ILIKE '%' || $3::text || '%'))
+    )
 `
 
-func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countUsers)
+type CountUsersFilteredParams struct {
+	RoleFilter string `json:"role_filter"`
+	Scope      string `json:"scope"`
+	Search     string `json:"search"`
+}
+
+func (q *Queries) CountUsersFiltered(ctx context.Context, arg CountUsersFilteredParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsersFiltered, arg.RoleFilter, arg.Scope, arg.Search)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -108,19 +123,71 @@ func (q *Queries) GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
 	return i, err
 }
 
-const listUsers = `-- name: ListUsers :many
+const getUserRole = `-- name: GetUserRole :one
+SELECT role FROM users
+WHERE id = $1 LIMIT 1
+`
+
+func (q *Queries) GetUserRole(ctx context.Context, id pgtype.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getUserRole, id)
+	var role string
+	err := row.Scan(&role)
+	return role, err
+}
+
+const listUsersFiltered = `-- name: ListUsersFiltered :many
 SELECT id, name, email, password, role, is_email_verified, created_at, updated_at FROM users
-ORDER BY created_at DESC
+WHERE 
+    -- Role Filter: If empty, match all
+    ($3::text = '' OR role = $3::text)
+    AND (
+        -- Scope: Name
+        ($4::text = 'name' AND name ILIKE '%' || $5::text || '%')
+        OR
+        -- Scope: Email
+        ($4::text = 'email' AND email ILIKE '%' || $5::text || '%')
+        OR
+        -- Scope: All or Empty
+        (
+             ($4::text = '' OR $4::text = 'all') 
+             AND (name ILIKE '%' || $5::text || '%' OR email ILIKE '%' || $5::text || '%')
+        )
+    )
+ORDER BY
+    CASE WHEN $6::text = 'created_at' AND $7::text = 'asc' THEN created_at END ASC,
+    CASE WHEN $6::text = 'created_at' AND $7::text = 'desc' THEN created_at END DESC,
+    
+    CASE WHEN $6::text = 'name' AND $7::text = 'asc' THEN name END ASC,
+    CASE WHEN $6::text = 'name' AND $7::text = 'desc' THEN name END DESC,
+
+    CASE WHEN $6::text = 'email' AND $7::text = 'asc' THEN email END ASC,
+    CASE WHEN $6::text = 'email' AND $7::text = 'desc' THEN email END DESC,
+
+    CASE WHEN $6::text = 'role' AND $7::text = 'asc' THEN role END ASC,
+    CASE WHEN $6::text = 'role' AND $7::text = 'desc' THEN role END DESC
 LIMIT $1 OFFSET $2
 `
 
-type ListUsersParams struct {
-	Limit  int32 `json:"limit"`
-	Offset int32 `json:"offset"`
+type ListUsersFilteredParams struct {
+	Limit         int32  `json:"limit"`
+	Offset        int32  `json:"offset"`
+	RoleFilter    string `json:"role_filter"`
+	Scope         string `json:"scope"`
+	Search        string `json:"search"`
+	SortColumn    string `json:"sort_column"`
+	SortDirection string `json:"sort_direction"`
 }
 
-func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error) {
-	rows, err := q.db.Query(ctx, listUsers, arg.Limit, arg.Offset)
+func (q *Queries) ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, listUsersFiltered,
+		arg.Limit,
+		arg.Offset,
+		arg.RoleFilter,
+		arg.Scope,
+		arg.Search,
+		arg.SortColumn,
+		arg.SortDirection,
+	)
 	if err != nil {
 		return nil, err
 	}

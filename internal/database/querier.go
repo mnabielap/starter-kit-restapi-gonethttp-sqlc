@@ -11,7 +11,7 @@ import (
 )
 
 type Querier interface {
-	CountUsers(ctx context.Context) (int64, error)
+	CountUsersFiltered(ctx context.Context, arg CountUsersFilteredParams) (int64, error)
 	CreateToken(ctx context.Context, arg CreateTokenParams) (Token, error)
 	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
 	DeleteToken(ctx context.Context, id pgtype.UUID) error
@@ -20,7 +20,8 @@ type Querier interface {
 	GetToken(ctx context.Context, arg GetTokenParams) (Token, error)
 	GetUserByEmail(ctx context.Context, email string) (User, error)
 	GetUserByID(ctx context.Context, id pgtype.UUID) (User, error)
-	ListUsers(ctx context.Context, arg ListUsersParams) ([]User, error)
+	GetUserRole(ctx context.Context, id pgtype.UUID) (string, error)
+	ListUsersFiltered(ctx context.Context, arg ListUsersFilteredParams) ([]User, error)
 	UpdateUser(ctx context.Context, arg UpdateUserParams) (User, error)
 }
 

@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"starter-kit-restapi-gonethttp-sqlc/internal/database"
@@ -13,7 +12,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type UserService interface {
@@ -25,12 +23,11 @@ type UserService interface {
 }
 
 type userService struct {
-	q  *database.Queries
-	db *pgxpool.Pool
+	q *database.Queries
 }
 
-func NewUserService(q *database.Queries, db *pgxpool.Pool) UserService {
-	return &userService{q: q, db: db}
+func NewUserService(q *database.Queries) UserService {
+	return &userService{q: q}
 }
 
 func (s *userService) CreateUser(ctx context.Context, req dto.CreateUserRequest) (*dto.UserResponse, error) {
@@ -60,7 +57,6 @@ func (s *userService) CreateUser(ctx context.Context, req dto.CreateUserRequest)
 }
 
 func (s *userService) GetUserByID(ctx context.Context, id uuid.UUID) (*dto.UserResponse, error) {
-	// Convert google/uuid -> pgtype.UUID
 	pgID := pgtype.UUID{Bytes: id, Valid: true}
 
 	user, err := s.q.GetUserByID(ctx, pgID)
@@ -75,116 +71,74 @@ func (s *userService) GetUserByID(ctx context.Context, id uuid.UUID) (*dto.UserR
 }
 
 func (s *userService) GetUsers(ctx context.Context, filters dto.UserListFilters) ([]dto.UserResponse, int64, error) {
-	// Base Query
-	baseQuery := "SELECT id, name, email, password, role, is_email_verified, created_at, updated_at FROM users WHERE 1=1"
-	countQuery := "SELECT COUNT(*) FROM users WHERE 1=1"
-	
-	var args []interface{}
-	argId := 1
-
-	// --- FILTERING ---
-	if filters.Role != "" {
-		clause := fmt.Sprintf(" AND role = $%d", argId)
-		baseQuery += clause
-		countQuery += clause
-		args = append(args, filters.Role)
-		argId++
-	}
-
 	if filters.Search != "" {
-		searchTerm := "%" + filters.Search + "%"
-		
-		switch filters.Scope {
-		case "name":
-			clause := fmt.Sprintf(" AND name ILIKE $%d", argId)
-			baseQuery += clause
-			countQuery += clause
-			args = append(args, searchTerm)
-			argId++
-		case "email":
-			clause := fmt.Sprintf(" AND email ILIKE $%d", argId)
-			baseQuery += clause
-			countQuery += clause
-			args = append(args, searchTerm)
-			argId++
-		case "id":
-			if _, err := uuid.Parse(filters.Search); err == nil {
-				clause := fmt.Sprintf(" AND id = $%d", argId)
-				baseQuery += clause
-				countQuery += clause
-				args = append(args, filters.Search)
-				argId++
-			} else {
+		isUUID := false
+		if _, err := uuid.Parse(filters.Search); err == nil {
+			isUUID = true
+		}
+
+		if filters.Scope == "id" || (filters.Scope == "all" && isUUID) || (filters.Scope == "" && isUUID) {
+			if isUUID {
+				id, _ := uuid.Parse(filters.Search)
+				pgID := pgtype.UUID{Bytes: id, Valid: true}
+				
+				user, err := s.q.GetUserByID(ctx, pgID)
+				if err != nil {
+					return []dto.UserResponse{}, 0, nil
+				}
+				return []dto.UserResponse{*s.mapToResponse(user)}, 1, nil
+			} else if filters.Scope == "id" {
 				return []dto.UserResponse{}, 0, nil
 			}
-		case "all":
-			fallthrough
-		default:
-			if _, err := uuid.Parse(filters.Search); err == nil {
-				clause := fmt.Sprintf(" AND (name ILIKE $%d OR email ILIKE $%d OR id = $%d)", argId, argId, argId+1)
-				baseQuery += clause
-				countQuery += clause
-				args = append(args, searchTerm, filters.Search)
-				argId += 2
-			} else {
-				clause := fmt.Sprintf(" AND (name ILIKE $%d OR email ILIKE $%d)", argId, argId)
-				baseQuery += clause
-				countQuery += clause
-				args = append(args, searchTerm)
-				argId++
-			}
 		}
 	}
 
-	// --- SORTING ---
-	sortClause := " ORDER BY created_at DESC"
+	// NORMAL CASE: List Filtered
+	offset := (filters.Page - 1) * filters.Limit
+
+	// Sort Params
+	sortCol := "created_at"
+	sortDir := "desc"
 	if filters.SortBy != "" {
 		parts := strings.Split(filters.SortBy, ":")
-		field := parts[0]
-		direction := "ASC"
-		if len(parts) > 1 && strings.ToLower(parts[1]) == "desc" {
-			direction = "DESC"
-		}
-		allowed := map[string]string{
-			"id": "id", "name": "name", "email": "email", 
-			"role": "role", "created_at": "created_at", "createdAt": "created_at",
-		}
-		if dbField, ok := allowed[field]; ok {
-			sortClause = fmt.Sprintf(" ORDER BY %s %s", dbField, direction)
-		}
+		if len(parts) > 0 { sortCol = parts[0] }
+		if len(parts) > 1 { sortDir = strings.ToLower(parts[1]) }
 	}
-	baseQuery += sortClause
 
-	// --- PAGINATION ---
-	offset := (filters.Page - 1) * filters.Limit
-	limitClause := fmt.Sprintf(" LIMIT $%d OFFSET $%d", argId, argId+1)
-	baseQuery += limitClause
-	
-	// --- EXECUTION ---
-	var total int64
-	err := s.db.QueryRow(ctx, countQuery, args...).Scan(&total)
+	// 1. Get Count
+	// Now passing simple strings. Empty string means "no filter".
+	countArgs := database.CountUsersFilteredParams{
+		RoleFilter: filters.Role,
+		Scope:      filters.Scope,
+		Search:     filters.Search,
+	}
+	total, err := s.q.CountUsersFiltered(ctx, countArgs)
 	if err != nil {
 		return nil, 0, err
 	}
 
-	args = append(args, filters.Limit, offset)
-	rows, err := s.db.Query(ctx, baseQuery, args...)
+	// 2. Get Data
+	listArgs := database.ListUsersFilteredParams{
+		Limit:         int32(filters.Limit),
+		Offset:        int32(offset),
+		RoleFilter:    filters.Role,
+		Scope:         filters.Scope,
+		Search:        filters.Search,
+		SortColumn:    sortCol,
+		SortDirection: sortDir,
+	}
+
+	users, err := s.q.ListUsersFiltered(ctx, listArgs)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
 
-	var users []dto.UserResponse
-	for rows.Next() {
-		var u database.User
-		err := rows.Scan(&u.ID, &u.Name, &u.Email, &u.Password, &u.Role, &u.IsEmailVerified, &u.CreatedAt, &u.UpdatedAt)
-		if err != nil {
-			return nil, 0, err
-		}
-		users = append(users, *s.mapToResponse(u))
+	var response []dto.UserResponse
+	for _, u := range users {
+		response = append(response, *s.mapToResponse(u))
 	}
 
-	return users, total, nil
+	return response, total, nil
 }
 
 func (s *userService) UpdateUser(ctx context.Context, id uuid.UUID, req dto.UpdateUserRequest) (*dto.UserResponse, error) {
@@ -228,7 +182,6 @@ func (s *userService) DeleteUser(ctx context.Context, id uuid.UUID) error {
 }
 
 func (s *userService) mapToResponse(u database.User) *dto.UserResponse {
-	// Convert pgtype.UUID -> google/uuid
 	uid := uuid.UUID(u.ID.Bytes)
 
 	return &dto.UserResponse{

@@ -11,13 +11,9 @@ WHERE email = $1 LIMIT 1;
 SELECT * FROM users
 WHERE id = $1 LIMIT 1;
 
--- name: ListUsers :many
-SELECT * FROM users
-ORDER BY created_at DESC
-LIMIT $1 OFFSET $2;
-
--- name: CountUsers :one
-SELECT count(*) FROM users;
+-- name: GetUserRole :one
+SELECT role FROM users
+WHERE id = $1 LIMIT 1;
 
 -- name: UpdateUser :one
 UPDATE users
@@ -33,3 +29,47 @@ RETURNING *;
 -- name: DeleteUser :exec
 DELETE FROM users
 WHERE id = $1;
+
+-- name: ListUsersFiltered :many
+SELECT * FROM users
+WHERE 
+    -- Role Filter: If empty, match all
+    (@role_filter::text = '' OR role = @role_filter::text)
+    AND (
+        -- Scope: Name
+        (@scope::text = 'name' AND name ILIKE '%' || @search::text || '%')
+        OR
+        -- Scope: Email
+        (@scope::text = 'email' AND email ILIKE '%' || @search::text || '%')
+        OR
+        -- Scope: All or Empty
+        (
+             (@scope::text = '' OR @scope::text = 'all') 
+             AND (name ILIKE '%' || @search::text || '%' OR email ILIKE '%' || @search::text || '%')
+        )
+    )
+ORDER BY
+    CASE WHEN @sort_column::text = 'created_at' AND @sort_direction::text = 'asc' THEN created_at END ASC,
+    CASE WHEN @sort_column::text = 'created_at' AND @sort_direction::text = 'desc' THEN created_at END DESC,
+    
+    CASE WHEN @sort_column::text = 'name' AND @sort_direction::text = 'asc' THEN name END ASC,
+    CASE WHEN @sort_column::text = 'name' AND @sort_direction::text = 'desc' THEN name END DESC,
+
+    CASE WHEN @sort_column::text = 'email' AND @sort_direction::text = 'asc' THEN email END ASC,
+    CASE WHEN @sort_column::text = 'email' AND @sort_direction::text = 'desc' THEN email END DESC,
+
+    CASE WHEN @sort_column::text = 'role' AND @sort_direction::text = 'asc' THEN role END ASC,
+    CASE WHEN @sort_column::text = 'role' AND @sort_direction::text = 'desc' THEN role END DESC
+LIMIT $1 OFFSET $2;
+
+-- name: CountUsersFiltered :one
+SELECT COUNT(*) FROM users
+WHERE 
+    (@role_filter::text = '' OR role = @role_filter::text)
+    AND (
+        (@scope::text = 'name' AND name ILIKE '%' || @search::text || '%')
+        OR
+        (@scope::text = 'email' AND email ILIKE '%' || @search::text || '%')
+        OR
+        ((@scope::text = '' OR @scope::text = 'all') AND (name ILIKE '%' || @search::text || '%' OR email ILIKE '%' || @search::text || '%'))
+    );
