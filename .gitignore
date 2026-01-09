@@ -1,0 +1,55 @@
+# Binaries
+# ---------------------
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+main
+
+# Build output directories
+bin/
+dist/
+tmp/
+
+# Go specific
+# ---------------------
+# Output of the go coverage tool
+*.out
+coverage.txt
+coverage.html
+
+# Go workspace file
+go.work
+
+# Dependency directories
+vendor/
+
+# Environment Variables
+# ---------------------
+# Ignore actual environment files containing secrets
+.env
+.env.local
+.env.development
+.env.test
+.env.production
+
+# Exception: Always keep the example file in git
+!.env.example
+
+# IDE / Editor
+# ---------------------
+.idea/
+.vscode/
+*.swp
+*.swo
+*.swn
+
+# OS Specific
+# ---------------------
+.DS_Store
+Thumbs.db
+
+**/__pycache__
+**api_tests/*.json
